@@ -19,6 +19,14 @@ await pool.query(
 const { connection, channel } = await connectRabbit();
 startMetrics(9104, "payment");
 const gateway = process.env.GATEWAY_URL ?? "http://127.0.0.1:3100";
+log.info(
+  {
+    crashInjectionEnabled:
+      process.env.PAYMENT_CRASH_AFTER_GATEWAY_SUCCESS === "1",
+    nodeEnv: process.env.NODE_ENV ?? "unset",
+  },
+  "payment fault injection configuration",
+);
 async function gatewayGet(key: string) {
   const r = await fetch(`${gateway}/charge/${encodeURIComponent(key)}`, {
     signal: AbortSignal.timeout(180),
@@ -68,6 +76,30 @@ async function charge(command: SagaCommand) {
     if (result === "NOT_FOUND") await sleep(60);
   }
   const ok = result === "CHARGED" || result === "REFUNDED";
+  log.info(
+    {
+      key,
+      result,
+      crashInjectionEnabled:
+        process.env.PAYMENT_CRASH_AFTER_GATEWAY_SUCCESS === "1",
+      nodeEnv: process.env.NODE_ENV ?? "unset",
+    },
+    "payment charge result resolved",
+  );
+  // Controlled fault injection: simulate a process crash after
+  // the gateway charges successfully but before payment persistence.
+  if (
+    result === "CHARGED" &&
+    process.env.PAYMENT_CRASH_AFTER_GATEWAY_SUCCESS === "1" &&
+    process.env.NODE_ENV !== "production"
+  ) {
+    log.fatal(
+      { key },
+      "FAULT INJECTION: crashing after gateway charge before payment persistence",
+    );
+
+    process.exit(86);
+  }
   await pool.query(
     `INSERT INTO payments(idempotency_key,order_id,amount,status,gateway_status) VALUES($1,$2,$3,$4,$5)
  ON CONFLICT(idempotency_key) DO UPDATE SET status=EXCLUDED.status,gateway_status=EXCLUDED.gateway_status,updated_at=now()`,
