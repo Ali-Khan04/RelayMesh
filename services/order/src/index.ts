@@ -17,52 +17,101 @@ import {
 import type { SagaCommand } from "../../../packages/shared/src/index.js";
 
 const pool = poolFor("order_db");
+
 await ensureBase(pool);
+
 await pool.query(`CREATE TABLE IF NOT EXISTS orders(
-  order_id UUID PRIMARY KEY, status TEXT NOT NULL CHECK(status IN ('PENDING','CONFIRMED','CANCELLED')),
-  sku TEXT NOT NULL, qty INTEGER NOT NULL CHECK(qty > 0), amount NUMERIC(12,2) NOT NULL CHECK(amount >= 0),
-  created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  order_id UUID PRIMARY KEY,
+  status TEXT NOT NULL CHECK(status IN ('PENDING','CONFIRMED','CANCELLED')),
+  sku TEXT NOT NULL,
+  qty INTEGER NOT NULL CHECK(qty > 0),
+  amount NUMERIC(12,2) NOT NULL CHECK(amount >= 0),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 )`);
+
 const { connection, channel } = await connectRabbit();
+
 startOutboxRelay(pool, channel, "order");
 startMetrics(9101, "order");
 
+// Process Saga commands for the Order service.
 await consumeQueue(channel, QUEUES.order, async (command: SagaCommand) => {
   const ok = await withTransaction(pool, async (client) => {
+    const isConfirmOrder = command.command === "CONFIRM_ORDER";
+    const isCancelOrder = command.command === "CANCEL_ORDER";
+
+    if (!isConfirmOrder && !isCancelOrder) {
+      return false;
+    }
+
+    const target = isConfirmOrder ? "CONFIRMED" : "CANCELLED";
+
+    // Deduplicate messages using the inbox table.
     const dedupe = await client.query(
-      "INSERT INTO inbox(message_id) VALUES($1) ON CONFLICT DO NOTHING RETURNING message_id",
+      `INSERT INTO inbox(message_id)
+       VALUES($1)
+       ON CONFLICT DO NOTHING
+       RETURNING message_id`,
       [command.messageId],
     );
+
+    // A previously processed command must not execute again.
     if (!dedupe.rowCount) {
       const found = await client.query(
         "SELECT status FROM orders WHERE order_id=$1",
         [command.orderId],
       );
-      return (
-        found.rows[0]?.status ===
-        (command.command === "CONFIRM_ORDER" ? "CONFIRMED" : "CANCELLED")
+
+      return found.rows[0]?.status === target;
+    }
+
+    let result;
+
+    if (isCancelOrder) {
+      // Compensation can cancel both pending orders and orders whose
+      // confirmation succeeded but whose reply was lost or delayed.
+      result = await client.query(
+        `UPDATE orders
+         SET status='CANCELLED', updated_at=now()
+         WHERE order_id=$1
+         AND status IN ('PENDING','CONFIRMED')
+         RETURNING order_id`,
+        [command.orderId],
+      );
+    } else {
+      // Normal confirmation is only valid for pending orders.
+      result = await client.query(
+        `UPDATE orders
+         SET status='CONFIRMED', updated_at=now()
+         WHERE order_id=$1
+         AND status='PENDING'
+         RETURNING order_id`,
+        [command.orderId],
       );
     }
-    const target =
-      command.command === "CONFIRM_ORDER" ? "CONFIRMED" : "CANCELLED";
-    if (!["CONFIRM_ORDER", "CANCEL_ORDER"].includes(command.command))
-      return false;
-    const result = await client.query(
-      "UPDATE orders SET status=$2, updated_at=now() WHERE order_id=$1 AND status='PENDING' RETURNING order_id",
-      [command.orderId, target],
-    );
-    if (result.rowCount) return true;
+
+    if (result.rowCount) {
+      return true;
+    }
+
+    // Handle already-reached target states idempotently.
     const existing = await client.query(
       "SELECT status FROM orders WHERE order_id=$1",
       [command.orderId],
     );
+
     return existing.rows[0]?.status === target;
   });
+
   await sendReply(channel, command, ok, ok ? "OK" : "ORDER_STATE_CONFLICT");
 });
 
 const app = express();
+
 app.use(express.json());
+
+// Create an order and start its Saga.
 app.post("/checkout", async (req, res) => {
   const {
     orderId = randomUUID(),
@@ -71,6 +120,7 @@ app.post("/checkout", async (req, res) => {
     amount,
     customerToken = "demo-token",
   } = req.body ?? {};
+
   if (
     !sku ||
     !Number.isInteger(qty) ||
@@ -82,41 +132,75 @@ app.post("/checkout", async (req, res) => {
       error: "sku, positive integer qty and non-negative amount are required",
     });
   }
+
   try {
     await withTransaction(pool, async (client) => {
       const inserted = await client.query(
-        "INSERT INTO orders(order_id,status,sku,qty,amount) VALUES($1,'PENDING',$2,$3,$4) ON CONFLICT(order_id) DO NOTHING RETURNING order_id",
+        `INSERT INTO orders(
+          order_id, status, sku, qty, amount
+        )
+        VALUES($1, 'PENDING', $2, $3, $4)
+        ON CONFLICT(order_id) DO NOTHING
+        RETURNING order_id`,
         [orderId, sku, qty, amount],
       );
+
       if (inserted.rowCount) {
         await enqueueOutbox(client, QUEUES.start, {
           messageId: randomUUID(),
           orderId,
-          payload: { sku, qty, amount: Number(amount), customerToken },
+          payload: {
+            sku,
+            qty,
+            amount: Number(amount),
+            customerToken,
+          },
         });
       }
     });
-    // This short HTTP wait is only a UX convenience; correctness is in persisted order state.
+
+    // Short HTTP wait for the resulting order state.
+    // Saga correctness is based on persisted state, not this HTTP wait.
     const deadline = Date.now() + 1800;
+
     let order;
+
     do {
       const result = await pool.query(
         "SELECT * FROM orders WHERE order_id=$1",
         [orderId],
       );
+
       order = result.rows[0];
-      if (!order) return res.status(404).json({ error: "order not found" });
-      if (order.status !== "PENDING") break;
-      await new Promise((r) => setTimeout(r, 100));
+
+      if (!order) {
+        return res.status(404).json({
+          error: "order not found",
+        });
+      }
+
+      if (order.status !== "PENDING") {
+        break;
+      }
+
+      await new Promise((resolve) => setTimeout(resolve, 100));
     } while (Date.now() < deadline);
-    return res
-      .status(order.status === "PENDING" ? 202 : 200)
-      .json({ orderId, status: order.status, poll: `/orders/${orderId}` });
+
+    return res.status(order.status === "PENDING" ? 202 : 200).json({
+      orderId,
+      status: order.status,
+      poll: `/orders/${orderId}`,
+    });
   } catch (error: any) {
     log.error({ err: error }, "checkout failed");
-    return res.status(500).json({ error: "checkout could not be accepted" });
+
+    return res.status(500).json({
+      error: "checkout could not be accepted",
+    });
   }
 });
+
+// Retrieve an order by UUID.
 app.get("/orders/:id", async (req, res) => {
   const orderId = req.params.id;
 
@@ -134,7 +218,9 @@ app.get("/orders/:id", async (req, res) => {
     ]);
 
     if (!result.rowCount) {
-      return res.status(404).json({ error: "order not found" });
+      return res.status(404).json({
+        error: "order not found",
+      });
     }
 
     return res.json(result.rows[0]);
@@ -146,6 +232,7 @@ app.get("/orders/:id", async (req, res) => {
     });
   }
 });
+
 app.listen(Number(process.env.ORDER_PORT ?? 3001), () =>
   log.info("order API listening on :3001"),
 );
