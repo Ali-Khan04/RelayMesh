@@ -1,0 +1,45 @@
+{
+  "name": "ce439-exactly-once-saga",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "infra:up": "docker compose -f infra/docker-compose.yml up -d",
+    "infra:down": "docker compose -f infra/docker-compose.yml down",
+    "infra:reset": "docker compose -f infra/docker-compose.yml down -v && docker compose -f infra/docker-compose.yml up -d",
+    "dev:order": "tsx services/order/src/index.ts",
+    "dev:orchestrator": "tsx services/orchestrator/src/index.ts",
+    "dev:inventory": "tsx services/inventory/src/index.ts",
+    "dev:payment": "tsx services/payment/src/index.ts",
+    "dev:gateway": "tsx services/mock-gateway/src/index.ts",
+    "dev:shipping": "tsx services/shipping/src/index.ts",
+    "dev": "concurrently -k -n ORDER,ORCH,INVENTORY,PAYMENT,GATEWAY,SHIPPING -c blue,magenta,green,yellow,cyan,white \"npm:dev:order\" \"npm:dev:orchestrator\" \"npm:dev:inventory\" \"npm:dev:payment\" \"npm:dev:gateway\" \"npm:dev:shipping\"",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:property": "vitest run tests/property",
+    "reconcile": "tsx scripts/reconcile.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "amqplib": "^0.10.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "pg": "^8.13.1",
+    "pino": "^9.6.0",
+    "prom-client": "^15.1.3"
+  },
+  "devDependencies": {
+    "@types/amqplib": "^0.10.6",
+    "@types/express": "^4.17.21",
+    "@types/node": "^22.13.4",
+    "@types/pg": "^8.11.11",
+    "concurrently": "^9.1.2",
+    "fast-check": "^3.23.2",
+    "tsx": "^4.19.3",
+    "typescript": "^5.7.3",
+    "vitest": "^2.1.8"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

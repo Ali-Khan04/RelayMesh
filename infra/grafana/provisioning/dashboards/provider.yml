@@ -1,0 +1,10 @@
+apiVersion: 1
+providers:
+  - name: CE439 dashboards
+    orgId: 1
+    folder: CE-439 Saga
+    type: file
+    disableDeletion: false
+    editable: true
+    options:
+      path: /var/lib/grafana/dashboards
