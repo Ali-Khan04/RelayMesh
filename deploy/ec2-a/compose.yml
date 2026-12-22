@@ -1,0 +1,53 @@
+services:
+  order:
+    image: ${RELAYMESH_IMAGE:?Set RELAYMESH_IMAGE}
+    command: ["node", "dist/services/order/src/index.js"]
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      ORDER_PORT: 3001
+    restart: unless-stopped
+    init: true
+    ports:
+      - "3001:3001"
+      - "9101:9101"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:9101/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  orchestrator:
+    image: ${RELAYMESH_IMAGE:?Set RELAYMESH_IMAGE}
+    command: ["node", "dist/services/orchestrator/src/index.js"]
+    env_file: .env
+    environment:
+      NODE_ENV: production
+    restart: unless-stopped
+    init: true
+    ports:
+      - "9102:9102"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:9102/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  payment:
+    image: ${RELAYMESH_IMAGE:?Set RELAYMESH_IMAGE}
+    command: ["node", "dist/services/payment/src/index.js"]
+    env_file: .env
+    environment:
+      NODE_ENV: production
+    restart: unless-stopped
+    init: true
+    ports:
+      - "9104:9104"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:9104/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s

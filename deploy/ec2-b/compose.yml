@@ -1,0 +1,53 @@
+services:
+  inventory:
+    image: ${RELAYMESH_IMAGE:?Set RELAYMESH_IMAGE}
+    command: ["node", "dist/services/inventory/src/index.js"]
+    env_file: .env
+    environment:
+      NODE_ENV: production
+    restart: unless-stopped
+    init: true
+    ports:
+      - "9103:9103"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:9103/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  shipping:
+    image: ${RELAYMESH_IMAGE:?Set RELAYMESH_IMAGE}
+    command: ["node", "dist/services/shipping/src/index.js"]
+    env_file: .env
+    environment:
+      NODE_ENV: production
+    restart: unless-stopped
+    init: true
+    ports:
+      - "9106:9106"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:9106/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  gateway:
+    image: ${RELAYMESH_IMAGE:?Set RELAYMESH_IMAGE}
+    command: ["node", "dist/services/mock-gateway/src/index.js"]
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      GATEWAY_PORT: 3100
+    restart: unless-stopped
+    init: true
+    ports:
+      - "3100:3100"
+      - "9105:9105"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:9105/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
