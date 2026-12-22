@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { randomUUID } from "node:crypto";
 import {
   poolFor,
   ensureBase,
@@ -6,17 +7,20 @@ import {
   consumeQueue,
   sendReply,
   startMetrics,
+  startOutboxRelay,
+  persistChoreoTransition,
   QUEUES,
   log,
   sleep,
 } from "../../../packages/shared/src/index.js";
-import type { SagaCommand } from "../../../packages/shared/src/index.js";
+import type { SagaCommand, ChoreoEvent } from "../../../packages/shared/src/index.js";
 const pool = poolFor("payment_db");
 await ensureBase(pool);
 await pool.query(
   `CREATE TABLE IF NOT EXISTS payments(idempotency_key TEXT PRIMARY KEY,order_id UUID NOT NULL,amount NUMERIC(12,2) NOT NULL,status TEXT NOT NULL,gateway_status TEXT,updated_at TIMESTAMPTZ NOT NULL DEFAULT now())`,
 );
 const { connection, channel } = await connectRabbit();
+startOutboxRelay(pool, channel, "payment");
 startMetrics(9104, "payment");
 const gateway = process.env.GATEWAY_URL ?? "http://127.0.0.1:3100";
 log.info(
@@ -141,6 +145,76 @@ await consumeQueue(channel, QUEUES.payment, async (command: SagaCommand) => {
   else throw new Error(`unsupported payment command ${command.command}`);
   await sendReply(channel, command, ok, ok ? "OK" : "FAILED_UNKNOWN");
 });
+
+function choreographyCommand(
+  event: ChoreoEvent,
+  command: SagaCommand["command"],
+): SagaCommand {
+  return {
+    messageId: event.messageId,
+    sagaId: event.orderId,
+    orderId: event.orderId,
+    step: 0,
+    attempt: 1,
+    compIndex: null,
+    command,
+    idempotencyKey: `${event.orderId}:${command}`,
+    payload: event.payload,
+  };
+}
+
+await consumeQueue(channel, QUEUES.choreoPayment, async (event: ChoreoEvent) => {
+  if (event.type === "CHECKOUT_STARTED") {
+    const command = choreographyCommand(event, "CHARGE_PAYMENT");
+    const ok = await charge(command);
+
+    if (!ok) {
+      const compensated = await refund(
+        choreographyCommand(event, "REFUND_PAYMENT"),
+      );
+      if (!compensated) {
+        throw new Error("payment failure could not be safely cancelled/refunded");
+      }
+    }
+
+    await persistChoreoTransition(
+      pool,
+      event.messageId,
+      ok ? QUEUES.choreoInventory : QUEUES.choreoOrder,
+      {
+        eventId: randomUUID(),
+        type: ok ? "PAYMENT_SUCCEEDED" : "PAYMENT_FAILED",
+        orderId: event.orderId,
+        payload: event.payload,
+      },
+    );
+    return;
+  }
+
+  if (event.type === "INVENTORY_FAILED" || event.type === "STOCK_RELEASED") {
+    const refunded = await refund(
+      choreographyCommand(event, "REFUND_PAYMENT"),
+    );
+
+    if (!refunded) throw new Error("payment refund/cancellation failed");
+
+    await persistChoreoTransition(
+      pool,
+      event.messageId,
+      QUEUES.choreoOrder,
+      {
+        eventId: randomUUID(),
+        type: "PAYMENT_REFUNDED",
+        orderId: event.orderId,
+        payload: event.payload,
+      },
+    );
+    return;
+  }
+
+  throw new Error(`unsupported payment choreography event: ${event.type}`);
+});
+
 log.info("payment service listening");
 process.on("SIGTERM", async () => {
   await connection.close();
