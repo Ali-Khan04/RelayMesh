@@ -1,0 +1,49 @@
+{
+  "timestamp": "2026-12-22T12:07:37.206Z",
+  "environment": {
+    "baseUrl": "http://127.0.0.1:3001",
+    "requestsPerMode": 10,
+    "concurrency": 2,
+    "batchSize": 100,
+    "warmupRequestsPerMode": 10,
+    "execution": "Alternating orchestration/choreography batches",
+    "latencyDefinition": "POST checkout until terminal order status",
+    "throughputDefinition": "Confirmed orders divided by accumulated measured batch wall time"
+  },
+  "results": [
+    {
+      "mode": "orchestration",
+      "requests": 10,
+      "concurrency": 2,
+      "wallMs": 3882.49,
+      "confirmed": 10,
+      "cancelled": 0,
+      "errors": 0,
+      "attemptedPerSecond": 2.58,
+      "confirmedPerSecond": 2.58,
+      "latencyMs": {
+        "p50": 775.35,
+        "p99": 784.95,
+        "p999": 784.95
+      },
+      "errorSamples": []
+    },
+    {
+      "mode": "choreography",
+      "requests": 10,
+      "concurrency": 2,
+      "wallMs": 3107.25,
+      "confirmed": 10,
+      "cancelled": 0,
+      "errors": 0,
+      "attemptedPerSecond": 3.22,
+      "confirmedPerSecond": 3.22,
+      "latencyMs": {
+        "p50": 650.4,
+        "p99": 673.11,
+        "p999": 673.11
+      },
+      "errorSamples": []
+    }
+  ]
+}

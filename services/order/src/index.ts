@@ -14,7 +14,7 @@ import {
   QUEUES,
   log,
 } from "../../../packages/shared/src/index.js";
-import type { SagaCommand } from "../../../packages/shared/src/index.js";
+import type { SagaCommand, ChoreoEvent } from "../../../packages/shared/src/index.js";
 
 const pool = poolFor("order_db");
 
@@ -197,6 +197,116 @@ app.post("/checkout", async (req, res) => {
     return res.status(500).json({
       error: "checkout could not be accepted",
     });
+  }
+});
+
+
+// Choreography participant: update order state from domain events.
+await consumeQueue(channel, QUEUES.choreoOrder, async (event: ChoreoEvent) => {
+  await withTransaction(pool, async (client) => {
+    const seen = await client.query(
+      `INSERT INTO inbox(message_id) VALUES($1)
+       ON CONFLICT DO NOTHING RETURNING message_id`,
+      [event.messageId],
+    );
+
+    if (!seen.rowCount) return;
+
+    let target: "CONFIRMED" | "CANCELLED";
+
+    if (event.type === "SHIPPING_CREATED") {
+      target = "CONFIRMED";
+    } else if (
+      event.type === "PAYMENT_FAILED" ||
+      event.type === "PAYMENT_REFUNDED"
+    ) {
+      target = "CANCELLED";
+    } else {
+      throw new Error(`unsupported order choreography event: ${event.type}`);
+    }
+
+    await client.query(
+      `UPDATE orders
+       SET status=$2, updated_at=now()
+       WHERE order_id=$1 AND status='PENDING'`,
+      [event.orderId, target],
+    );
+  });
+});
+
+// Separate endpoint keeps the original orchestrated checkout unchanged.
+app.post("/checkout/choreography", async (req, res) => {
+  const {
+    orderId = randomUUID(),
+    sku,
+    qty,
+    amount,
+    customerToken = "demo-token",
+  } = req.body ?? {};
+
+  if (
+    !sku ||
+    !Number.isInteger(qty) ||
+    qty <= 0 ||
+    !Number.isFinite(Number(amount)) ||
+    Number(amount) < 0
+  ) {
+    return res.status(400).json({
+      error: "sku, positive integer qty and non-negative amount are required",
+    });
+  }
+
+  try {
+    await withTransaction(pool, async (client) => {
+      const inserted = await client.query(
+        `INSERT INTO orders(order_id,status,sku,qty,amount)
+         VALUES($1,'PENDING',$2,$3,$4)
+         ON CONFLICT(order_id) DO NOTHING
+         RETURNING order_id`,
+        [orderId, sku, qty, amount],
+      );
+
+      if (inserted.rowCount) {
+        await enqueueOutbox(client, QUEUES.choreoPayment, {
+          messageId: randomUUID(),
+          eventId: randomUUID(),
+          type: "CHECKOUT_STARTED",
+          orderId,
+          payload: {
+            sku,
+            qty,
+            amount: Number(amount),
+            customerToken,
+          },
+        });
+      }
+    });
+
+    const deadline = Date.now() + 1800;
+    let order;
+
+    do {
+      const result = await pool.query(
+        "SELECT * FROM orders WHERE order_id=$1",
+        [orderId],
+      );
+      order = result.rows[0];
+
+      if (!order) return res.status(404).json({ error: "order not found" });
+      if (order.status !== "PENDING") break;
+
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    } while (Date.now() < deadline);
+
+    return res.status(order.status === "PENDING" ? 202 : 200).json({
+      orderId,
+      status: order.status,
+      mode: "choreography",
+      poll: `/orders/${orderId}`,
+    });
+  } catch (error: any) {
+    log.error({ err: error, orderId }, "choreography checkout failed");
+    return res.status(500).json({ error: "checkout could not be accepted" });
   }
 });
 

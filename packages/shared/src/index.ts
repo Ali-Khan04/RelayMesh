@@ -14,6 +14,12 @@ export const QUEUES = {
   payment: "cmd.payment",
   shipping: "cmd.shipping",
   order: "cmd.order",
+
+  // Event queues used by the choreography implementation.
+  choreoPayment: "choreo.payment",
+  choreoInventory: "choreo.inventory",
+  choreoShipping: "choreo.shipping",
+  choreoOrder: "choreo.order",
 } as const;
 
 export type CommandType =
@@ -50,6 +56,25 @@ export type SagaReply = {
   detail?: string;
 };
 
+export type ChoreoEventType =
+  | "CHECKOUT_STARTED"
+  | "PAYMENT_SUCCEEDED"
+  | "PAYMENT_FAILED"
+  | "INVENTORY_RESERVED"
+  | "INVENTORY_FAILED"
+  | "SHIPPING_CREATED"
+  | "SHIPPING_FAILED"
+  | "STOCK_RELEASED"
+  | "PAYMENT_REFUNDED";
+
+export type ChoreoEvent = {
+  messageId: string;
+  eventId: string;
+  type: ChoreoEventType;
+  orderId: string;
+  payload: SagaCommand["payload"];
+};
+
 export function poolFor(database: string) {
   return new Pool({
     host: process.env.DB_HOST ?? "127.0.0.1",
@@ -79,6 +104,32 @@ export async function ensureBase(pool: Pool) {
       created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
   `);
+}
+
+
+export async function persistChoreoTransition(
+  pool: Pool,
+  incomingMessageId: string,
+  queue: string,
+  outgoing: Omit<ChoreoEvent, "messageId">,
+): Promise<boolean> {
+  return withTransaction(pool, async (client) => {
+    const seen = await client.query(
+      `INSERT INTO inbox(message_id)
+       VALUES($1) ON CONFLICT DO NOTHING
+       RETURNING message_id`,
+      [incomingMessageId],
+    );
+
+    if (!seen.rowCount) return false;
+
+    await enqueueOutbox(client, queue, {
+      ...outgoing,
+      messageId: randomUUID(),
+    });
+
+    return true;
+  });
 }
 
 export async function connectRabbit() {
