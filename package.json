@@ -18,7 +18,8 @@
     "test:watch": "vitest",
     "test:property": "vitest run tests/property",
     "reconcile": "tsx scripts/reconcile.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "build": "tsc"
   },
   "dependencies": {
     "amqplib": "^0.10.5",

@@ -1,0 +1,28 @@
+global:
+  scrape_interval: 5s
+  evaluation_interval: 5s
+
+scrape_configs:
+  - job_name: order
+    static_configs:
+      - targets: ["${EC2_A_PRIVATE_IP}:9101"]
+
+  - job_name: orchestrator
+    static_configs:
+      - targets: ["${EC2_A_PRIVATE_IP}:9102"]
+
+  - job_name: payment
+    static_configs:
+      - targets: ["${EC2_A_PRIVATE_IP}:9104"]
+
+  - job_name: inventory
+    static_configs:
+      - targets: ["${EC2_B_PRIVATE_IP}:9103"]
+
+  - job_name: shipping
+    static_configs:
+      - targets: ["${EC2_B_PRIVATE_IP}:9106"]
+
+  - job_name: mock-gateway
+    static_configs:
+      - targets: ["${EC2_B_PRIVATE_IP}:9105"]
