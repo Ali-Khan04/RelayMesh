@@ -1,6 +1,7 @@
 import "dotenv/config";
 import express from "express";
 import {
+  httpTracingMiddleware,
   poolFor,
   startMetrics,
   sleep,
@@ -21,6 +22,7 @@ await pool.query(
 );
 const app = express();
 app.use(express.json());
+app.use(httpTracingMiddleware("mock-gateway"));
 app.post("/charge", async (req, res) => {
   const { key, amount } = req.body ?? {};
   const requestedAmount = Number(amount);

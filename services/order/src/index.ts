@@ -2,6 +2,7 @@ import "dotenv/config";
 import express from "express";
 import { randomUUID } from "node:crypto";
 import {
+  httpTracingMiddleware,
   poolFor,
   ensureBase,
   connectRabbit,
@@ -110,6 +111,7 @@ await consumeQueue(channel, QUEUES.order, async (command: SagaCommand) => {
 const app = express();
 
 app.use(express.json());
+app.use(httpTracingMiddleware("order"));
 
 // Create an order and start its Saga.
 app.post("/checkout", async (req, res) => {
