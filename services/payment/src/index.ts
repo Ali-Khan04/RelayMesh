@@ -1,6 +1,7 @@
 import "dotenv/config";
 import { randomUUID } from "node:crypto";
 import {
+  currentTraceHeaders,
   poolFor,
   ensureBase,
   connectRabbit,
@@ -33,6 +34,7 @@ log.info(
 );
 async function gatewayGet(key: string) {
   const r = await fetch(`${gateway}/charge/${encodeURIComponent(key)}`, {
+    headers: currentTraceHeaders(),
     signal: AbortSignal.timeout(180),
   });
   return ((await r.json()) as any).status as string;
@@ -49,7 +51,7 @@ async function charge(command: SagaCommand) {
     try {
       const response = await fetch(`${gateway}/charge`, {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", ...currentTraceHeaders() },
         body: JSON.stringify({
           key,
           amount: command.payload.amount,
@@ -126,7 +128,7 @@ async function refund(command: SagaCommand) {
   );
   const response = await fetch(`${gateway}/cancel-or-refund`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", ...currentTraceHeaders() },
     body: JSON.stringify({ key: chargeKey }),
     signal: AbortSignal.timeout(1000),
   });

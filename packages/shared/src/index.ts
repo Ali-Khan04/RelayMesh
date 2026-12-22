@@ -5,6 +5,8 @@ import pino from "pino";
 import express, { Express } from "express";
 import { Registry, collectDefaultMetrics } from "prom-client";
 import { randomUUID } from "node:crypto";
+import { traceCarrier, withConsumerSpan } from "./telemetry.js";
+export { currentTraceHeaders, httpTracingMiddleware } from "./telemetry.js";
 
 export const log = pino({ level: process.env.LOG_LEVEL ?? "info" });
 export const QUEUES = {
@@ -161,7 +163,7 @@ export function publishConfirmed(
         persistent: true,
         contentType: "application/json",
         messageId: (body as any)?.messageId,
-        headers,
+        headers: { ...traceCarrier(), ...headers },
       },
       (err) => (err ? reject(err) : resolve()),
     );
@@ -176,8 +178,8 @@ export async function enqueueOutbox(
   const messageId = (body as any)?.messageId ?? randomUUID();
   const value = { ...(body as any), messageId };
   await client.query(
-    "INSERT INTO outbox(message_id, queue, body) VALUES($1,$2,$3) ON CONFLICT(message_id) DO NOTHING",
-    [messageId, queue, value],
+    "INSERT INTO outbox(message_id, queue, body, headers) VALUES($1,$2,$3,$4) ON CONFLICT(message_id) DO NOTHING",
+    [messageId, queue, value, traceCarrier()],
   );
 }
 
@@ -203,7 +205,7 @@ export function startOutboxRelay(
       await client.query("BEGIN");
 
       const { rows } = await client.query(
-        `SELECT id, queue, body
+        `SELECT id, queue, body, headers
          FROM outbox
          WHERE published_at IS NULL
          ORDER BY id
@@ -212,7 +214,7 @@ export function startOutboxRelay(
       );
 
       for (const row of rows) {
-        await publishConfirmed(channel, row.queue, row.body);
+        await publishConfirmed(channel, row.queue, row.body, row.headers ?? {});
 
         await client.query("UPDATE outbox SET published_at=now() WHERE id=$1", [
           row.id,
@@ -267,7 +269,12 @@ export async function consumeQueue(
       if (!msg) return;
       try {
         const body = JSON.parse(msg.content.toString());
-        await handler(body, msg);
+        await withConsumerSpan(
+          queue,
+          msg.properties.headers ?? {},
+          body,
+          () => handler(body, msg),
+        );
         channel.ack(msg);
       } catch (error) {
         log.error({ queue, err: error }, "message handler failed; requeueing");
