@@ -13,7 +13,7 @@
     "dev:payment": "tsx services/payment/src/index.ts",
     "dev:gateway": "tsx services/mock-gateway/src/index.ts",
     "dev:shipping": "tsx services/shipping/src/index.ts",
-    "dev": "concurrently -k -n ORDER,ORCH,INVENTORY,PAYMENT,GATEWAY,SHIPPING -c blue,magenta,green,yellow,cyan,white \"npm:dev:order\" \"npm:dev:orchestrator\" \"npm:dev:inventory\" \"npm:dev:payment\" \"npm:dev:gateway\" \"npm:dev:shipping\"",
+    "dev": "concurrently -n ORDER,ORCH,INVENTORY,PAYMENT,GATEWAY,SHIPPING -c blue,magenta,green,yellow,cyan,white \"npm:dev:order\" \"npm:dev:orchestrator\" \"npm:dev:inventory\" \"npm:dev:payment\" \"npm:dev:gateway\" \"npm:dev:shipping\"",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:property": "vitest run tests/property",
