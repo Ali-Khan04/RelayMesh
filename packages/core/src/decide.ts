@@ -1,8 +1,8 @@
 import type { CommandType } from '../../shared/src/index.js';
 
 export const MAIN_STEPS: CommandType[] = [
-  'RESERVE_STOCK',
   'CHARGE_PAYMENT',
+  'RESERVE_STOCK',
   'CREATE_SHIPMENT',
   'CONFIRM_ORDER'
 ];
@@ -11,15 +11,15 @@ export function nextMainStep(step: number): CommandType | null {
   return step + 1 < MAIN_STEPS.length ? MAIN_STEPS[step + 1] : null;
 }
 
-// Compensate uncertain/completed operations in reverse order.
-// Every failed Saga must also cancel its Order record.
+// Reverse completed or uncertain operations.
+// Always cancel the order after compensation.
 export function compensationPlanFor(sentStep: number): CommandType[] {
   const plan: CommandType[] = [];
 
   if (sentStep >= 3) plan.push('CANCEL_ORDER');
   if (sentStep >= 2) plan.push('CANCEL_SHIPMENT');
-  if (sentStep >= 1) plan.push('REFUND_PAYMENT');
-  if (sentStep >= 0) plan.push('RELEASE_STOCK');
+  if (sentStep >= 1) plan.push('RELEASE_STOCK');
+  if (sentStep >= 0) plan.push('REFUND_PAYMENT');
 
   if (sentStep < 3) plan.push('CANCEL_ORDER');
 
