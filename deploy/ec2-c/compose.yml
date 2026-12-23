@@ -37,12 +37,8 @@ services:
   prometheus:
     image: prom/prometheus:v2.55.1
     restart: unless-stopped
-    environment:
-      EC2_A_PRIVATE_IP: ${EC2_A_PRIVATE_IP:?Set EC2_A_PRIVATE_IP}
-      EC2_B_PRIVATE_IP: ${EC2_B_PRIVATE_IP:?Set EC2_B_PRIVATE_IP}
     command:
       - "--config.file=/etc/prometheus/prometheus.yml"
-      - "--config.expand-env"
     ports:
       - "${EC2_C_PRIVATE_IP}:9090:9090"
     volumes:
